@@ -1,0 +1,108 @@
+name: sis-mlops · CI/CD
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "sis-mlops/**"
+      - ".github/workflows/sis-mlops-deploy.yml"
+  pull_request:
+    paths:
+      - "sis-mlops/**"
+  workflow_dispatch:
+    inputs:
+      entrenar:
+        description: "Reentrenar el modelo después de desplegar"
+        type: boolean
+        default: false
+      optimizar:
+        description: "Incluir la búsqueda con Optuna (solo si se entrena)"
+        type: boolean
+        default: false
+
+# Nunca se corta un despliegue a medias: el siguiente espera.
+concurrency:
+  group: sis-mlops-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    working-directory: sis-mlops
+
+jobs:
+  ci:
+    name: lint · tipos · pruebas
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: sis-mlops/pyproject.toml
+
+      - name: Instalar
+        run: pip install -e ".[dev]"
+
+      - name: ruff check
+        run: ruff check .
+
+      - name: ruff format --check
+        run: ruff format --check .
+
+      - name: mypy
+        run: mypy
+
+      - name: pytest
+        run: pytest --cov --cov-report=term-missing:skip-covered --junitxml=junit.xml
+
+  deploy:
+    name: despliegue al VPS
+    needs: ci
+    # Se activa con la variable de repositorio SIS_DEPLOY_ENABLED=true, una vez cargados los
+    # secretos del entorno production y autorizada la llave de CI en el VPS.
+    if: >-
+      github.ref == 'refs/heads/main' && github.event_name != 'pull_request' &&
+      vars.SIS_DEPLOY_ENABLED == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment:
+      name: production
+      url: https://sis-mlops.datathink.ing
+    steps:
+      - name: Preparar SSH
+        env:
+          VPS_SSH_KEY: ${{ secrets.VPS_SSH_KEY }}
+          VPS_KNOWN_HOSTS: ${{ secrets.VPS_KNOWN_HOSTS }}
+        run: |
+          install -d -m 700 ~/.ssh
+          printf '%s\n' "$VPS_SSH_KEY" > ~/.ssh/deploy_key
+          chmod 600 ~/.ssh/deploy_key
+          printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+
+      # La llave de CI solo puede ejecutar el receptor del VPS (command= en
+      # authorized_keys): el servidor deja el repo en este commit y despliega.
+      - name: Desplegar
+        env:
+          VPS_HOST: ${{ secrets.VPS_HOST }}
+          VPS_USER: ${{ secrets.VPS_USER }}
+          VPS_PORT: ${{ secrets.VPS_PORT }}
+          ENTRENAR: ${{ inputs.entrenar && 'entrenar' || '' }}
+          OPTIMIZAR: ${{ inputs.optimizar && 'optimizar' || '' }}
+        run: |
+          ssh -i ~/.ssh/deploy_key -p "${VPS_PORT:-22}" -o BatchMode=yes \
+            "$VPS_USER@$VPS_HOST" "desplegar $GITHUB_SHA $ENTRENAR $OPTIMIZAR"
+
+      - name: Verificar desde afuera
+        run: |
+          for i in $(seq 1 10); do
+            if curl -fsS https://sis-mlops.datathink.ing/health; then exit 0; fi
+            sleep 6
+          done
+          echo "La API no respondió por HTTPS" >&2
+          exit 1
