@@ -1,0 +1,61 @@
+{
+  "base_url": "https://sis-mlops.datathink.ing",
+  "documentacion": "https://sis-mlops.datathink.ing/docs",
+  "notas": [
+    "horizon: de 1 a 12 meses; el pronóstico empieza en 2025-12.",
+    "nivel_eess: I, II o III (el nivel 0 se entrena pero no se publica).",
+    "region: sin tildes (ANCASH, SAN MARTIN, JUNIN...); mayúsculas o minúsculas da igual.",
+    "/model/reload exige la cabecera X-API-Key; los demás endpoints son abiertos."
+  ],
+  "ejemplos": [
+    {
+      "nombre": "Total nacional, 3 meses",
+      "metodo": "POST",
+      "ruta": "/predict",
+      "body": { "horizon": 3 }
+    },
+    {
+      "nombre": "Una región, todos sus niveles, 6 meses",
+      "metodo": "POST",
+      "ruta": "/predict",
+      "body": { "horizon": 6, "region": ["LIMA"] }
+    },
+    {
+      "nombre": "Comparar regiones del sur en nivel II",
+      "metodo": "POST",
+      "ruta": "/predict",
+      "body": { "horizon": 3, "region": ["CUSCO", "PUNO", "AREQUIPA"], "nivel_eess": ["II"] }
+    },
+    {
+      "nombre": "Hospitales de nivel III, un año",
+      "metodo": "POST",
+      "ruta": "/predict",
+      "body": { "horizon": 12, "nivel_eess": ["III"] }
+    },
+    {
+      "nombre": "Amazonía, niveles I y II",
+      "metodo": "POST",
+      "ruta": "/predict",
+      "body": { "horizon": 4, "region": ["LORETO", "UCAYALI", "MADRE DE DIOS", "AMAZONAS"], "nivel_eess": ["I", "II"] }
+    },
+    {
+      "nombre": "Error de validación: horizonte fuera de rango (422)",
+      "metodo": "POST",
+      "ruta": "/predict",
+      "body": { "horizon": 24 }
+    },
+    {
+      "nombre": "Recargar el modelo champion (requiere API key)",
+      "metodo": "POST",
+      "ruta": "/model/reload",
+      "headers": { "X-API-Key": "<valor de C:\\Keys\\maestria\\sis-mlops-api-key.txt>" },
+      "body": null
+    },
+    {
+      "nombre": "Recargar sin API key (401)",
+      "metodo": "POST",
+      "ruta": "/model/reload",
+      "body": null
+    }
+  ]
+}
