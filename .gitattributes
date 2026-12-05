@@ -1,0 +1,6 @@
+* text=auto eol=lf
+*.sh text eol=lf
+*.parquet binary
+*.joblib binary
+*.ubj binary
+*.png binary

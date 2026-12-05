@@ -8,7 +8,6 @@ version = "0.1.0"
 description = "Pronóstico de atenciones mensuales del SIS (Perú) con XGBoost: de la capa Silver en MinIO a una API de predicción."
 readme = "README.md"
 requires-python = ">=3.11"
-license = { text = "Uso académico" }
 authors = [{ name = "José Murga" }]
 dependencies = [
     "numpy>=1.26",

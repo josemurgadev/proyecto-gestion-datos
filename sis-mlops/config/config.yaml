@@ -108,6 +108,9 @@ inference:
 
 monitoring:
   current_window_months: 6
+  # La referencia son los 24 meses previos a la ventana actual, no toda la historia:
+  # con el crecimiento de las series, comparar contra 2018 marcaría drift siempre.
+  reference_window_months: 24
   psi_threshold: 0.2
   ks_pvalue_threshold: 0.05
   drift_share_threshold: 0.3     # drift si > 30 % de las variables cambian
