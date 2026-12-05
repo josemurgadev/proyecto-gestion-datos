@@ -1,0 +1,98 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "sis-mlops"
+version = "0.1.0"
+description = "Pronóstico de atenciones mensuales del SIS (Perú) con XGBoost: de la capa Silver en MinIO a una API de predicción."
+readme = "README.md"
+requires-python = ">=3.11"
+license = { text = "Uso académico" }
+authors = [{ name = "José Murga" }]
+dependencies = [
+    "numpy>=1.26",
+    "pandas>=2.2",
+    "pyarrow>=15",
+    "scipy>=1.13",
+    "scikit-learn>=1.5",
+    "xgboost>=2.1",
+    "optuna>=4.0",
+    "joblib>=1.4",
+    "matplotlib>=3.9",
+    "pydantic>=2.8",
+    "pydantic-settings>=2.4",
+    "pyyaml>=6.0",
+    "typer>=0.12",
+    "minio>=7.2",
+    # MLflow 3 cambió la API del registro y de pyfunc; el proyecto se probó con 2.x.
+    "mlflow>=2.16,<3",
+    # MLflow 2.x no arranca su servidor con SQLAlchemy 2.1 (falla la migración de Alembic).
+    "sqlalchemy>=2.0,<2.1",
+    "fastapi>=0.115",
+    "uvicorn[standard]>=0.30",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.0",
+    "pytest-cov>=5.0",
+    "httpx>=0.27",
+    "ruff>=0.6",
+    "mypy>=1.11",
+    "types-PyYAML",
+    "pre-commit>=3.8",
+]
+notebooks = ["jupyterlab>=4.2", "ipykernel>=6.29"]
+dvc = ["dvc[s3]>=3.50"]
+
+[project.scripts]
+sis-mlops = "sis_mlops.cli:app"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py311"
+src = ["src", "tests"]
+extend-exclude = ["notebooks"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "N", "SIM", "C4", "RUF", "PTH", "PL"]
+ignore = [
+    "B008",    # Typer y FastAPI usan llamadas en los valores por defecto
+    "N803",    # X, X_val: convención de ML
+    "N806",
+    "PLR0913",
+    "PLR0917",
+    "PLC0415", # imports diferidos dentro de las etapas (CLI rápida)
+    "PLR2004",
+    "RUF001",  # RUF00x: textos en español
+    "RUF002",
+    "RUF003",
+]
+
+[tool.ruff.lint.isort]
+known-first-party = ["sis_mlops"]
+
+[tool.mypy]
+python_version = "3.11"
+mypy_path = "src"
+packages = ["sis_mlops"]
+ignore_missing_imports = true
+warn_unused_ignores = true
+warn_redundant_casts = true
+no_implicit_optional = true
+check_untyped_defs = true
+plugins = ["pydantic.mypy"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra --strict-markers"
+markers = ["integration: pruebas de extremo a extremo (más lentas)"]
+filterwarnings = ["ignore::DeprecationWarning"]
+
+[tool.coverage.run]
+source = ["sis_mlops"]
+branch = true

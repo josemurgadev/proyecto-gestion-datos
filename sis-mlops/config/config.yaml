@@ -1,0 +1,119 @@
+# Configuración de comportamiento de sis-mlops.
+# Los secretos NO van aquí: van en .env (ver .env.example).
+# Cada sección se valida con Pydantic (extra="forbid"): una clave mal escrita falla al cargar.
+
+project:
+  name: sis-mlops
+  version: 0.1.0
+  random_state: 42
+
+paths:
+  source: datasets/source        # fuente local que simula la capa Silver
+  raw: datasets/raw
+  interim: datasets/interim
+  processed: datasets/processed
+  models: models
+  experiments: experiments
+  reports: reports
+  logs: logs
+
+data:
+  source: local                  # local | minio  (SIS_DATA_SOURCE lo reemplaza)
+  minio:
+    bucket: analitica-datos
+    prefix: silver/sis/
+  local:
+    pattern: "**/*.parquet"      # _SUCCESS.json y otros archivos se ignoran
+  columns:
+    year_column: ano
+    month_column: mes
+    target_column: atenciones
+    # Una serie por región × nivel del establecimiento (~25 × 4 = 100 series).
+    group_columns: [region, nivel_eess]
+    categorical_columns: [region, nivel_eess]
+    monthly_target: atenciones
+  ingestion:
+    # Silver tiene ~75 M filas: se leen solo 5 columnas y se agrega por mes en cada archivo.
+    select_columns: true
+    aggregate_on_read: true
+    count_column: registros
+  validation:
+    min_rows: 100
+    min_months: 24               # hacen falta 12 meses de lag + validación + test
+    max_null_ratio: 0.05
+    max_duplicate_ratio: 0.0
+    allow_negative_target: false
+    fail_on_error: true
+
+preprocessing:
+  unknown_label: DESCONOCIDO
+  strip_accents: true            # ÁNCASH y ANCASH deben ser la misma región
+  drop_duplicates: true
+  fill_missing_months: true      # un mes sin registros es 0 atenciones
+  drop_incomplete_last_month: true
+  # El último mes se considera incompleto si su total es < 60 % de la mediana de los
+  # 12 meses anteriores (la carga a Silver de un mes se completa en varias entregas).
+  incomplete_month_ratio: 0.6
+  exclude_values: {}             # filas que no se usan ni para entrenar (p. ej. {region: [DESCONOCIDO]})
+  outliers:
+    method: iqr                  # iqr | none
+    factor: 3.0                  # 3.0 (no 1.5): solo recorta picos extremos por serie
+
+features:
+  horizon: 1                     # pronóstico recursivo: el modelo predice t+1
+  lags: [1, 2, 3, 6, 12]
+  rolling_windows: [3, 6, 12]
+  ewm_alpha: 0.3
+  calendar_features: true
+  include_group_features: true
+  drop_warmup: true
+
+split:
+  validation_months: 6
+  test_months: 6
+  cv_folds: 3
+
+model:
+  algorithm: xgboost             # xgboost | random_forest
+  # log1p se probó con datos reales: el WAPE empeoró de 4,8 % a 8,8 %. Se deja como opción.
+  target_transform: none         # none | log1p
+  early_stopping_rounds: 50
+  refit_on_full_data: true
+  use_best_params: true          # usa experiments/best_params.json si existe
+
+evaluation:
+  primary_metric: wape           # robusta a la escala: series de 10 y de 100 000 atenciones
+  promotion_tolerance: 0.0       # el challenger debe mejorar al champion (lower is better)
+
+mlflow:
+  enabled: false                 # en Docker se activa con SIS_MLFLOW_ENABLED=true
+  required: false                # si es true, un fallo de MLflow detiene el registro
+  experiment_name: sis-atenciones-forecast
+  registered_model_name: sis-xgb-atenciones
+  champion_alias: champion
+
+artifacts:
+  upload_to_minio: false
+  bucket: mlops-artifacts
+  prefix: sis-mlops/
+
+inference:
+  default_horizon: 3
+  max_horizon: 12
+  # Nivel 0 (puestos sin categoría) son ~15 series ínfimas con error porcentual enorme.
+  # Excluirlas del entrenamiento empeoró los niveles I/II/III, así que se entrenan pero
+  # no se publican.
+  exclude_values:
+    nivel_eess: ["0"]
+
+monitoring:
+  current_window_months: 6
+  psi_threshold: 0.2
+  ks_pvalue_threshold: 0.05
+  drift_share_threshold: 0.3     # drift si > 30 % de las variables cambian
+  max_metric_degradation: 0.15   # reentrenar si el WAPE empeora > 15 %
+
+api:
+  title: SIS MLOps · API de pronóstico de atenciones
+  host: 0.0.0.0
+  port: 8000
