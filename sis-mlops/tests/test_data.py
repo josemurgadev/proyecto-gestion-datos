@@ -116,3 +116,19 @@ def test_preprocessing_fills_missing_months_with_zero(config: AppConfig) -> None
     monthly, report = Preprocessor(config).run(raw)
     assert monthly["atenciones"].tolist() == [10.0, 0.0, 12.0]
     assert report.filled_months == 1
+
+
+def test_preprocessing_keeps_equal_counts_of_accent_variants(config: AppConfig) -> None:
+    config.preprocessing.drop_incomplete_last_month = False
+    config.preprocessing.outliers.method = "none"
+    raw = pd.DataFrame(
+        {
+            "ano": ["2024", "2024"],
+            "mes": ["01", "01"],
+            "region": ["ÁNCASH", "ANCASH"],
+            "nivel_eess": ["I", "I"],
+            "atenciones": [10.0, 10.0],
+        }
+    )
+    monthly, _ = Preprocessor(config).run(raw)
+    assert monthly["atenciones"].tolist() == [20.0]

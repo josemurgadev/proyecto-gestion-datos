@@ -77,7 +77,13 @@ class Preprocessor:
 
     def run(self, data: pd.DataFrame) -> tuple[pd.DataFrame, PreprocessingReport]:
         report = PreprocessingReport(rows_in=len(data))
-        frame = self._normalize(data.copy(), report)
+        frame = data.copy()
+        if self.params.drop_duplicates:
+            # Antes de normalizar: después, ÁNCASH y ANCASH con el mismo conteo parecerían
+            # duplicados y se perdería volumen.
+            frame = frame.drop_duplicates()
+            report.duplicates_removed = report.rows_in - len(frame)
+        frame = self._normalize(frame, report)
         frame = self._build_period(frame, report)
         frame = self._exclude(frame, report)
         frame = self._aggregate(frame, report)
@@ -135,10 +141,6 @@ class Preprocessor:
 
     def _aggregate(self, frame: pd.DataFrame, report: PreprocessingReport) -> pd.DataFrame:
         keys = [PERIOD_COLUMN, *self.groups]
-        if self.params.drop_duplicates:
-            before = len(frame)
-            frame = frame.drop_duplicates()
-            report.duplicates_removed = before - len(frame)
         return frame.groupby(keys, as_index=False)[self.target].sum()
 
     def _fill_missing_months(
