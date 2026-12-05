@@ -90,7 +90,9 @@ services:
     container_name: sis-mlops-airflow
     profiles: ["airflow"]
     restart: unless-stopped
-    command: ["standalone"]
+    # Al recrearse el contenedor queda el PID del webserver anterior en el volumen y el
+    # webserver no arranca: se borra antes de iniciar.
+    command: ["bash", "-c", "rm -f /opt/airflow/airflow-webserver*.pid && exec airflow standalone"]
     # UID del dueño de las carpetas montadas; grupo 0 como pide la imagen oficial.
     user: "${APP_UID:-1000}:0"
     env_file:
