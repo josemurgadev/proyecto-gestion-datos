@@ -122,3 +122,5 @@ def test_api_without_model_returns_503(context: PipelineContext) -> None:
     with TestClient(app) as client:
         assert client.get("/health").json()["model_loaded"] is False
         assert client.get("/model/info").status_code == 503
+        root = client.get("/", follow_redirects=False)
+        assert root.status_code == 307 and root.headers["location"] == "/docs"

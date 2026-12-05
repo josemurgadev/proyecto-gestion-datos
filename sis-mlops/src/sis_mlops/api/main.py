@@ -14,6 +14,7 @@ from contextlib import asynccontextmanager
 from typing import Annotated, Any
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request, status
+from fastapi.responses import RedirectResponse
 
 from sis_mlops import __version__
 from sis_mlops.api.schemas import (
@@ -95,6 +96,10 @@ def create_app(config: AppConfig | None = None, settings: EnvSettings | None = N
             raise HTTPException(status.HTTP_401_UNAUTHORIZED, detail="API key inválida o ausente")
 
     Service = Annotated[ModelService, Depends(get_service)]
+
+    @app.get("/", include_in_schema=False)
+    def root() -> RedirectResponse:
+        return RedirectResponse(url="/docs")
 
     @app.get("/health", response_model=HealthResponse, tags=["sistema"])
     def health(model_service: Service) -> HealthResponse:
