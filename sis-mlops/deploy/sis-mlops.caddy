@@ -1,0 +1,20 @@
+# /opt/edge/sites/sis-mlops.caddy en el VPS (copia versionada).
+# Publica solo la API. MLflow y Airflow quedan en 127.0.0.1 (túnel SSH).
+sis-mlops.datathink.ing {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000"
+		X-Content-Type-Options "nosniff"
+		X-Frame-Options "DENY"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		X-Robots-Tag "noindex, nofollow"
+		-Server
+	}
+
+	request_body {
+		max_size 64KB
+	}
+
+	reverse_proxy sis-mlops-api:8000
+}

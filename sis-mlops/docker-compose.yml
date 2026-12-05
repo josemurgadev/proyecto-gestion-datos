@@ -1,0 +1,170 @@
+# sis-mlops en un único servidor.
+#
+#   docker compose build
+#   docker compose up -d api mlflow                 # servicio permanente
+#   docker compose run --rm trainer seed            # datos sintéticos (si no hay MinIO)
+#   docker compose run --rm trainer pipeline        # entrenamiento (perfil jobs)
+#   docker compose --profile airflow up -d airflow  # orquestación
+#   docker compose --profile local-minio up -d minio minio-init   # MinIO de desarrollo
+#
+# Todos los puertos se publican solo en 127.0.0.1 (acceso por túnel SSH o proxy con HTTPS).
+# En el VPS, docker-compose.vps.yml agrega la red del proxy (COMPOSE_FILE en .env).
+
+name: sis-mlops
+
+x-sis-mlops-common: &sis-mlops-common
+  image: ${SIS_IMAGE:-sis-mlops:latest}
+  build:
+    context: .
+    args:
+      APP_UID: ${APP_UID:-1000}
+  env_file:
+    - path: .env
+      required: false
+  environment:
+    SIS_PROJECT_ROOT: /app
+    MLFLOW_TRACKING_URI: ${MLFLOW_TRACKING_URI_DOCKER:-http://mlflow:5000}
+    SIS_MLFLOW_ENABLED: ${SIS_MLFLOW_ENABLED:-true}
+  extra_hosts:
+    # MinIO corre en el host (systemd): se alcanza por host.docker.internal:9000.
+    - "host.docker.internal:host-gateway"
+  volumes:
+    - ./datasets:/app/datasets
+    - ./models:/app/models
+    - ./reports:/app/reports
+    - ./experiments:/app/experiments
+    - ./logs:/app/logs
+    - ./config:/app/config:ro
+  networks:
+    - interna
+
+services:
+  api:
+    <<: *sis-mlops-common
+    container_name: sis-mlops-api
+    command: ["python", "main.py", "serve"]
+    restart: unless-stopped
+    ports:
+      - "${API_BIND:-127.0.0.1}:${API_PORT:-8010}:8000"
+    depends_on:
+      mlflow:
+        condition: service_started
+
+  trainer:
+    <<: *sis-mlops-common
+    container_name: sis-mlops-trainer
+    profiles: ["jobs"]
+    entrypoint: ["python", "main.py"]
+    command: ["pipeline"]
+    restart: "no"
+
+  mlflow:
+    image: ${SIS_MLFLOW_IMAGE:-sis-mlops-mlflow:latest}
+    build:
+      context: .
+      dockerfile: docker/mlflow.Dockerfile
+      args:
+        APP_UID: ${APP_UID:-1000}
+    container_name: sis-mlops-mlflow
+    restart: unless-stopped
+    environment:
+      # Local por defecto; para MinIO: s3://mlflow + credenciales y endpoint S3.
+      MLFLOW_ARTIFACTS_DESTINATION: ${MLFLOW_ARTIFACTS_DESTINATION:-/mlflow/artifacts}
+      MLFLOW_S3_ENDPOINT_URL: ${MLFLOW_S3_ENDPOINT_URL:-http://host.docker.internal:9000}
+      AWS_ACCESS_KEY_ID: ${MINIO_ACCESS_KEY:-}
+      AWS_SECRET_ACCESS_KEY: ${MINIO_SECRET_KEY:-}
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - mlflow-data:/mlflow
+    ports:
+      - "127.0.0.1:${MLFLOW_PORT:-5000}:5000"
+    networks:
+      - interna
+
+  airflow:
+    image: ${SIS_AIRFLOW_IMAGE:-sis-mlops-airflow:latest}
+    build:
+      context: .
+      dockerfile: docker/airflow.Dockerfile
+    container_name: sis-mlops-airflow
+    profiles: ["airflow"]
+    restart: unless-stopped
+    command: ["standalone"]
+    # UID del dueño de las carpetas montadas; grupo 0 como pide la imagen oficial.
+    user: "${APP_UID:-1000}:0"
+    env_file:
+      - path: .env
+        required: false
+    environment:
+      AIRFLOW__CORE__LOAD_EXAMPLES: "false"
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: America/Lima
+      AIRFLOW__WEBSERVER__DEFAULT_UI_TIMEZONE: America/Lima
+      AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "true"
+      SIS_PROJECT_ROOT: /app
+      SIS_ENV: ${SIS_ENV:-production}
+      SIS_MLFLOW_ENABLED: ${SIS_MLFLOW_ENABLED:-true}
+      MLFLOW_TRACKING_URI: http://mlflow:5000
+      TZ: America/Lima
+    extra_hosts:
+      - "host.docker.internal:host-gateway"
+    volumes:
+      - ./airflow/dags:/opt/airflow/dags:ro
+      - airflow-home:/opt/airflow
+      - ./datasets:/app/datasets
+      - ./models:/app/models
+      - ./reports:/app/reports
+      - ./experiments:/app/experiments
+      - ./logs:/app/logs
+      - ./config:/app/config:ro
+    ports:
+      - "127.0.0.1:${AIRFLOW_PORT:-8080}:8080"
+    depends_on:
+      - mlflow
+    networks:
+      - interna
+
+  # --- Solo desarrollo: MinIO propio con la estructura del data lake -------------------
+  minio:
+    image: minio/minio:latest
+    container_name: sis-mlops-minio
+    profiles: ["local-minio"]
+    command: ["server", "/data", "--console-address", ":9001"]
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
+    volumes:
+      - minio-data:/data
+    ports:
+      - "127.0.0.1:9000:9000"
+      - "127.0.0.1:9001:9001"
+    networks:
+      - interna
+
+  minio-init:
+    image: minio/mc:latest
+    container_name: sis-mlops-minio-init
+    profiles: ["local-minio"]
+    depends_on:
+      - minio
+    entrypoint: >
+      sh -c "sleep 5 &&
+      mc alias set local http://minio:9000 $${MINIO_ROOT_USER} $${MINIO_ROOT_PASSWORD} &&
+      mc mb --ignore-existing local/analitica-datos local/mlflow local/mlops-artifacts &&
+      mc cp --recursive /seed/ local/analitica-datos/silver/sis/ || true"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ACCESS_KEY:-minioadmin}
+      MINIO_ROOT_PASSWORD: ${MINIO_SECRET_KEY:-minioadmin}
+    volumes:
+      - ./datasets/source:/seed:ro
+    networks:
+      - interna
+
+volumes:
+  mlflow-data:
+  airflow-home:
+  minio-data:
+
+networks:
+  interna:
+    name: sis-mlops_interna

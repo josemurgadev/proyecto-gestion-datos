@@ -1,0 +1,18 @@
+# Ajustes del VPS (Contabo): se activa con COMPOSE_FILE=docker-compose.yml:docker-compose.vps.yml
+# en el .env del servidor.
+#
+# La API se une a una red propia del proxy (edge-sis-mlops), a la que está conectado el
+# Caddy común. Así ningún otro proyecto del servidor alcanza a la API ni a MLflow.
+# La red la crea deploy/desplegar.sh antes del primer `up`.
+
+services:
+  api:
+    networks:
+      interna: {}
+      edge:
+        aliases: [sis-mlops-api]
+
+networks:
+  edge:
+    name: edge-sis-mlops
+    external: true

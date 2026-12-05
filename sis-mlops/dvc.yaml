@@ -1,0 +1,86 @@
+# Pipeline reproducible con DVC: `dvc repro` ejecuta solo las etapas cuyas dependencias
+# (código, datos o parámetros) cambiaron. Métricas: `dvc metrics show`.
+stages:
+  ingest:
+    cmd: python main.py ingest
+    deps:
+      - src/sis_mlops/data/ingestion.py
+      - datasets/source
+    params:
+      - config/config.yaml:
+          - data
+    outs:
+      - datasets/raw/atenciones_raw.parquet
+      - reports/ingestion/ingestion_report.json:
+          cache: false
+
+  validate:
+    cmd: python main.py validate
+    deps:
+      - src/sis_mlops/data/validation.py
+      - datasets/raw/atenciones_raw.parquet
+    params:
+      - config/config.yaml:
+          - data.validation
+    metrics:
+      - reports/validation/validation_report.json:
+          cache: false
+
+  preprocess:
+    cmd: python main.py preprocess
+    deps:
+      - src/sis_mlops/data/preprocessing.py
+      - datasets/raw/atenciones_raw.parquet
+    params:
+      - config/config.yaml:
+          - preprocessing
+    outs:
+      - datasets/interim/atenciones_mensual.parquet
+      - reports/preprocessing/preprocessing_report.json:
+          cache: false
+
+  features:
+    cmd: python main.py features
+    deps:
+      - src/sis_mlops/features/feature_engineering.py
+      - datasets/interim/atenciones_mensual.parquet
+    params:
+      - config/config.yaml:
+          - features
+    outs:
+      - datasets/processed/features.parquet
+      - datasets/processed/feature_engineer.joblib
+
+  train:
+    cmd: python main.py train
+    deps:
+      - src/sis_mlops/training
+      - datasets/processed/features.parquet
+      - datasets/processed/feature_engineer.joblib
+    params:
+      - config/config.yaml:
+          - split
+          - model
+      - config/hyperparameters.yaml:
+          - models
+    outs:
+      - models/model.joblib
+      - models/model.ubj
+      - models/holdout_predictions.parquet
+    metrics:
+      - models/metadata.json:
+          cache: false
+
+  evaluate:
+    cmd: python main.py evaluate
+    deps:
+      - src/sis_mlops/training/evaluator.py
+      - models/holdout_predictions.parquet
+    metrics:
+      - reports/evaluation/evaluation_report.json:
+          cache: false
+    plots:
+      - reports/evaluation/metrics_by_group.csv:
+          cache: false
+      - reports/evaluation/real_vs_predicho.png:
+          cache: false

@@ -1,0 +1,72 @@
+# GitLab CI: lint → test → build (Container Registry) → deploy (manual, SSH).
+# Variables protegidas: VPS_HOST, VPS_USER, VPS_PORT, VPS_SSH_KEY (tipo File), VPS_KNOWN_HOSTS.
+
+stages: [lint, test, build, deploy]
+
+default:
+  image: python:3.12-slim
+
+variables:
+  PIP_CACHE_DIR: "$CI_PROJECT_DIR/.cache/pip"
+
+cache:
+  key:
+    files: [pyproject.toml]
+  paths: [.cache/pip]
+
+.instalar: &instalar
+  before_script:
+    - apt-get update -qq && apt-get install -y -qq libgomp1 >/dev/null
+    - pip install -q -e ".[dev]"
+
+lint:
+  stage: lint
+  <<: *instalar
+  script:
+    - ruff check .
+    - ruff format --check .
+    - mypy
+
+test:
+  stage: test
+  <<: *instalar
+  script:
+    - pytest --cov --cov-report=xml --cov-report=term --junitxml=junit.xml
+  coverage: '/^TOTAL.+?(\d+%)$/'
+  artifacts:
+    when: always
+    reports:
+      junit: junit.xml
+      coverage_report:
+        coverage_format: cobertura
+        path: coverage.xml
+
+build:
+  stage: build
+  image: docker:27
+  services: [docker:27-dind]
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+  script:
+    - echo "$CI_REGISTRY_PASSWORD" | docker login -u "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+    - docker build --pull -t "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA" -t "$CI_REGISTRY_IMAGE:latest" .
+    - docker push "$CI_REGISTRY_IMAGE:$CI_COMMIT_SHORT_SHA"
+    - docker push "$CI_REGISTRY_IMAGE:latest"
+
+deploy:
+  stage: deploy
+  image: alpine:3.20
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      when: manual
+  environment:
+    name: production
+    url: https://sis-mlops.datathink.ing
+  before_script:
+    - apk add --no-cache openssh-client curl
+    - install -d -m 700 ~/.ssh
+    - cp "$VPS_SSH_KEY" ~/.ssh/deploy_key && chmod 600 ~/.ssh/deploy_key
+    - printf '%s\n' "$VPS_KNOWN_HOSTS" > ~/.ssh/known_hosts
+  script:
+    - ssh -i ~/.ssh/deploy_key -p "${VPS_PORT:-22}" -o BatchMode=yes "$VPS_USER@$VPS_HOST" "desplegar $CI_COMMIT_SHA"
+    - curl -fsS --retry 10 --retry-delay 6 --retry-all-errors https://sis-mlops.datathink.ing/health
